@@ -61,6 +61,10 @@ Outputs (--outdir):
                              resonance: tail (wings above 1) against flattening
                              (shoulders above 1, core and wings below)
   kappa_shape_metrics.csv    core / shoulder / tail probability over the Gaussian
+  kappa_kurtosis_comparison.png  kappa_eff against kappa_par and kappa_perp (1-D kurtosis,
+                             Moya et al. closure per direction; kappa_kurtosis.py), with
+                             sampling bands and the spread over the cuts |u| < 4, 5, 6
+  kappa_kurtosis_series.csv  the directional indices at every snapshot and cut
   kappa_dynamics_timeseries.csv, kappa_relaxation_rates.csv,
   kappa_local_field.csv, kappa_relaxation_fit.json
 
@@ -88,6 +92,7 @@ from matplotlib.gridspec import GridSpec  # noqa: E402
 from matplotlib.lines import Line2D  # noqa: E402
 from matplotlib.ticker import LogFormatterMathtext, LogLocator, NullFormatter  # noqa: E402
 
+import kappa_kurtosis as kk  # noqa: E402
 import psc_units  # noqa: E402
 from growth_fit import reference_growth_row  # noqa: E402
 
@@ -267,6 +272,13 @@ def load_run(root) -> dict | None:
         return None
     step_time = {int(s): t for s, t in zip(series["all"]["step"], series["all"]["t"])
                  if np.isfinite(s)}
+    # Total-kurtosis index of Moya et al. (kappa_kurtosis.py), written by
+    # vdf_spatial.py from this revision on; older products have no column.
+    moya_rows = sorted((_f(r["omega_ci_t"]), _f(r.get("inv_kappa_moya")),
+                        _f(r.get("inv_kappa_moya_error"))) for r in source_rows
+                       if r.get("population") == "all" and np.isfinite(_f(r.get("inv_kappa_moya"))))
+    moya = ({"t": np.array([m[0] for m in moya_rows]), "inv": np.array([m[1] for m in moya_rows]),
+             "err": np.array([m[2] for m in moya_rows])} if moya_rows else None)
     meta_path = part / "vdf_spatial_metadata.json"
     meta = json.loads(meta_path.read_text()) if meta_path.exists() else {}
     window = meta.get("prt_window", {}).get("size_di")
@@ -283,6 +295,7 @@ def load_run(root) -> dict | None:
                      / np.sqrt(profile["beta_i_par"] * max(1.0, profile["Ti_perp_over_Ti_par"]) / 2.0)
                      if profile.get("driven_species", "ion") == "ion" and profile.get("domain_di") else 0.0),
         "shape": load_shape(root),
+        "moya": moya,
         "v_res": resonant_speed(root, profile),
         "window_di": float(min(window)) if window else float("nan"),
         # thermal speed along B of the driven ions, in v_A (profile)
@@ -951,6 +964,132 @@ def plot_shape_evolution(runs: list[dict], colors: dict, path: Path) -> Path | N
     return path
 
 
+#: Estimator colours of the kurtosis comparison: Okabe-Ito entries the run
+#: colours (Maxwellian, kappa 5, kappa 3) do not use, so an estimator is never
+#: mistaken for a run.
+ESTIMATOR_COLORS = {"whitened": "#000000", "par": "#CC79A7", "perp": "#E69F00", "moya": "#56B4E9"}
+
+
+def kurtosis_indices(run: dict) -> dict | None:
+    """Directional kappa_par / kappa_perp (kappa_kurtosis.directional_series) of a run."""
+    if "kurtosis" not in run:
+        run["kurtosis"] = kk.directional_series(run.get("shape"))
+    return run["kurtosis"]
+
+
+def _band(ax, t, lo, hi, color, alpha) -> None:
+    ok = np.isfinite(lo) & np.isfinite(hi)
+    if np.any(ok):
+        ax.fill_between(t[ok], lo[ok], hi[ok], color=color, alpha=alpha, lw=0)
+
+
+def plot_kurtosis_comparison(runs: list[dict], path: Path) -> Path | None:
+    """1/kappa of three kurtosis estimators per run, with statistical and systematic bands.
+
+    Top: the whitened 3-D kappa_eff, kappa_par and kappa_perp from the 1-D
+    kurtosis of each component (Moya et al. closure applied per direction)
+    and, when the products carry it, the total-kurtosis kappa of Moya et al.
+    Dark band: +-1 sigma sampling error. Light band: the envelope of the
+    directional index over the cuts |u| < 4, 5, 6 sigma, a systematic band.
+    Bottom: 1/kappa(|u| < 4) - 1/kappa(|u| < 6). Zero for any kappa law; it
+    turns negative when the core has relaxed and the far tail has not, and
+    positive when the far tail has been depleted first.
+    """
+    shown = [r for r in runs if not r["control"] and kurtosis_indices(r) is not None]
+    if not shown:
+        return None
+    n = len(shown)
+    fig, axes = plt.subplots(2, n, figsize=(4.6 * n + 0.8, 7.6), squeeze=False, sharex="col",
+                             gridspec_kw={"height_ratios": [1.45, 1.0], "hspace": 0.1, "wspace": 0.5})
+    for i, run in enumerate(shown):
+        top, bot = axes[0, i], axes[1, i]
+        ki = kurtosis_indices(run)
+        t = ki["t"]
+        s = run["pop"]["all"]
+        col = ps.c(ESTIMATOR_COLORS["whitened"])
+        top.plot(s["t"], s["inv"], "-", color=col, lw=1.8, zorder=4)
+        _band(top, s["t"], s["inv"] - s["err"], s["inv"] + s["err"], col, 0.3)
+        moya = run.get("moya")
+        if moya is not None:
+            mc = ps.c(ESTIMATOR_COLORS["moya"])
+            top.plot(moya["t"], moya["inv"], "-.", color=mc, lw=1.5, zorder=4)
+            _band(top, moya["t"], moya["inv"] - moya["err"], moya["inv"] + moya["err"], mc, 0.3)
+        for name, ls in (("par", "--"), ("perp", "-")):
+            d = ki[name]
+            c = ps.c(ESTIMATOR_COLORS[name])
+            _band(top, t, np.minimum(d["sys_lo"], d["inv"] - d["err"]),
+                  np.maximum(d["sys_hi"], d["inv"] + d["err"]), c, 0.14)
+            _band(top, t, d["inv"] - d["err"], d["inv"] + d["err"], c, 0.4)
+            top.plot(t, d["inv"], ls, color=c, lw=1.5, zorder=3)
+            lo_cut, hi_cut = min(ki["cuts"]), max(ki["cuts"])
+            a, b = d["by_cut"][lo_cut], d["by_cut"][hi_cut]
+            diff = a["inv"] - b["inv"]
+            # Nested samples: the quadrature sum over-states the error of the
+            # difference, so this band is conservative.
+            err = np.hypot(a["err"], b["err"])
+            _band(bot, t, diff - err, diff + err, c, 0.3)
+            bot.plot(t, diff, ls, color=c, lw=1.5)
+        if run["kappa0"]:
+            top.axhline(1.0 / run["kappa0"], color=ps.MUTED_CLR, lw=0.9, ls=":")
+        top.axhline(0.0, color=ps.MUTED_CLR, lw=0.8, ls="--")
+        bot.axhline(0.0, color=ps.MUTED_CLR, lw=0.8, ls="--")
+        if np.isfinite(run["t_lin_end"]):
+            for ax in (top, bot):
+                ax.axvline(run["t_lin_end"], color=ps.MUTED_CLR, lw=0.9, ls=(0, (5, 2, 1, 2)))
+        lo, hi = top.get_ylim()
+        top.set_ylim(min(lo, -0.01), max(hi, 0.01))
+        if run["kappa0"]:
+            # A Maxwellian run sits within +-0.02 of 0: its kappa axis would be
+            # a single "inf" tick, so it gets none.
+            _kappa_axis(top)
+        for ax in (top, bot):
+            ax.ticklabel_format(axis="y", style="plain", useOffset=False)
+        top.set_title(run["label"], fontsize=11.5)
+        bot.set_xlabel(r"$t\,\Omega_{ci}$")
+        if i == 0:
+            top.set_ylabel(r"$1/\kappa$  (0 = Maxwellian)")
+            bot.set_ylabel(r"$1/\kappa_{|u|<4} - 1/\kappa_{|u|<6}$" "\n(0 = a kappa law)")
+    handles = [
+        Line2D([], [], color=ps.c(ESTIMATOR_COLORS["whitened"]), lw=1.8,
+               label=r"$\kappa_{\rm eff}$: whitened 3-D kurtosis, $s<6$"),
+        Line2D([], [], color=ps.c(ESTIMATOR_COLORS["par"]), lw=1.5, ls="--",
+               label=r"$\kappa_\parallel$: kurtosis of $v_\parallel$, $3(\kappa-3/2)/(\kappa-5/2)$"),
+        Line2D([], [], color=ps.c(ESTIMATOR_COLORS["perp"]), lw=1.5,
+               label=r"$\kappa_\perp$: kurtosis of $v_{\perp 1,2}$, same relation"),
+    ]
+    if any(r.get("moya") is not None for r in shown):
+        handles.append(Line2D([], [], color=ps.c(ESTIMATOR_COLORS["moya"]), lw=1.5, ls="-.",
+                              label=r"Moya et al.: $\langle|\delta v|^4\rangle$ / bi-Maxwellian value"))
+    handles += [
+        Line2D([], [], color=ps.MUTED_CLR, lw=6, alpha=0.4, label=r"dark band: $\pm1\sigma$ sampling"),
+        Line2D([], [], color=ps.MUTED_CLR, lw=6, alpha=0.14,
+               label=r"light band: spread over cuts $|u|<4,5,6$"),
+        Line2D([], [], color=ps.MUTED_CLR, ls=":", lw=0.9, label=r"loaded $1/\kappa_0$"),
+        Line2D([], [], color=ps.MUTED_CLR, ls=(0, (5, 2, 1, 2)), lw=0.9, label="end of linear phase"),
+    ]
+    fig.legend(handles=handles, loc="upper center", bbox_to_anchor=(0.5, 0.02), ncol=2,
+               frameon=False, fontsize=9.3)
+    fig.suptitle("Ion kappa index from the kurtosis: whole distribution against each direction "
+                 "(local-field frame)", fontsize=12.5)
+    ps.save(fig, path)
+    return path
+
+
+def kurtosis_rows(run: dict) -> list[dict]:
+    """Directional indices at every snapshot and cut, for the CSV."""
+    ki = kurtosis_indices(run)
+    if ki is None:
+        return []
+    rows = []
+    for name in ("par", "perp"):
+        for cut, d in ki[name]["by_cut"].items():
+            for k, t in enumerate(ki["t"]):
+                rows.append({"run": run["name"], "control": run["control"], "omega_ci_t": float(t),
+                             "direction": name, "u_max": cut, "K": float(d["K"][k]),
+                             "inv_kappa": float(d["inv"][k]), "inv_kappa_err": float(d["err"][k])})
+    return rows
+
+
 # ── Tables ───────────────────────────────────────────────────────────────────
 
 def _write(path: Path, rows: list[dict]) -> None:
@@ -1025,6 +1164,8 @@ def analyse(roots: list, controls: list, outdir: Path) -> dict:
     plot_energy_collapse(everything, colors, relax, joint, outdir / "kappa_energy_collapse.png")
     plot_shape_evolution(everything, colors, outdir / "kappa_shape_evolution.png")
     _write(outdir / "kappa_shape_metrics.csv", [row for r in everything for row in shape_metrics(r)])
+    plot_kurtosis_comparison(everything, outdir / "kappa_kurtosis_comparison.png")
+    _write(outdir / "kappa_kurtosis_series.csv", [row for r in everything for row in kurtosis_rows(r)])
 
     _write(outdir / "kappa_dynamics_timeseries.csv", [row for r in everything for row in timeseries_rows(r)])
     _write(outdir / "kappa_relaxation_rates.csv", [row for rows in rates.values() for row in rows])

@@ -68,6 +68,7 @@ import plot_style as ps
 ps.apply()
 
 import kappa_eff as ke
+import kappa_kurtosis as kk
 from vdf_validation import mixture_tail_budget
 from data_reader import PICDataReader
 from psc_units import (
@@ -292,11 +293,20 @@ def condition_on_field(part: dict, vel: dict, lo, hi, percentile: float,
             stats["kappa_err"] = res["kappa_err"]
             stats["inv_kappa_signed"] = res["inv_kappa_signed"]
             stats["inv_kappa_signed_err"] = res["inv_kappa_signed_err"]
+            # Total-kurtosis index of Moya et al. (A&A 707, A78), untruncated.
+            moya = kk.moya_kappa_from_velocities(
+                vel["v_par"][idx], vel["v_perp1"][idx], vel["v_perp2"][idx], part["w"][idx])
+            stats["inv_kappa_moya"] = moya["inv_kappa"]
+            stats["inv_kappa_moya_err"] = moya["inv_kappa_err"]
+            stats["moya_R"] = moya["R"]
         else:
             stats["kappa_eff"] = float("nan")
             stats["kappa_err"] = float("nan")
             stats["inv_kappa_signed"] = float("nan")
             stats["inv_kappa_signed_err"] = float("nan")
+            stats["inv_kappa_moya"] = float("nan")
+            stats["inv_kappa_moya_err"] = float("nan")
+            stats["moya_R"] = float("nan")
         out[name] = stats
     return out
 
@@ -1131,6 +1141,9 @@ def kappa_time_series(series: dict, fields: dict, lo, hi, args) -> tuple[list[di
                          "T_perp": g["T_perp"], "kappa_eff": g["kappa_eff"],
                          "inv_kappa_signed": g["inv_kappa_signed"],
                          "inv_kappa_signed_error": g["inv_kappa_signed_err"],
+                         "inv_kappa_moya": g["inv_kappa_moya"],
+                         "inv_kappa_moya_error": g["inv_kappa_moya_err"],
+                         "moya_R": g["moya_R"],
                          # model-free tail content of v_par (local field): a
                          # kappa tail raises it, a flattened core lowers it
                          "tail_fraction_par_3sigma": _tail_fraction(vel["v_par"][g["idx"]],
