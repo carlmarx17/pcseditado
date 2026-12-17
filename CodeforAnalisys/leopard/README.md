@@ -120,6 +120,25 @@ fits only with a whole number of wavelengths in each direction:
 The LEOPARD curves in the figure are computed for continuous k to show the whole branch; the
 PIC points can only sit on box modes: circles at (1,0), squares at (1,1).
 
+## How ω_r of the PIC runs is measured
+
+The PIC frequency compared with LEOPARD comes from `characterize_modes` in
+`../dispersion_modes.py`:
+
+1. **Spatial FFT.** Each field snapshot (one every 0.066 Ω_ci⁻¹) is Fourier transformed in
+   (y, z), giving the complex amplitude B̂(k, t) of every box mode.
+2. **Pick the mode.** Modes are ranked by time-averaged power; the first is k∥ d_i = 0.314.
+3. **Fit the phase.** A pure mode evolves as B̂ ∝ e^{(γ − iω)t}, so its phase is a straight line
+   in time. The phase is unwrapped (`np.unwrap(np.angle(...))`) and fitted with a line:
+   ω = −slope. The modulus |B̂| gives γ the same way (slope of ln|B̂|).
+4. **Validate.** The result is accepted only if the phase follows the line (coherence ≥ 0.85)
+   and every field component carrying ≥ 5 % of the mode's power gives the same ω.
+
+This is the slope of the phase over the ~590 snapshots of the fit window, not the peak of a time
+FFT, so it is much more precise than the FFT bin 2π/T ≈ 0.16 Ω_ci. The sign of ω only gives the
+propagation direction along z; the figure uses |ω|. No Doppler correction is applied (the runs
+have no bulk flow).
+
 ## Results (2026-12-11)
 
 Validation: the parallel IC at k d_i = 0.314 gives γ = 0.1238 (bi-Maxwellian, mode 0) and
