@@ -4,15 +4,14 @@
     in the PIC runs at the dominant box mode k_par d_i = 0.314;
 (b) growth rate of the parallel ion-cyclotron branch and of the mirror branch at 45 deg
     (LEOPARD), with the PIC growth rates of the ion-cyclotron mode (1,0) and of the
-    compressive mode (1,1);
-(c) compressive amplitude |delta|B|| of box mode (1,+-1) in the runs.
+    compressive mode (1,1).
 
 The PIC frequency comes from a linear fit to the unwrapped phase of the mode over the whole
 fit window (dispersion_modes.py), so it is not limited to the FFT bin 2 pi / T; no FFT-bin
 bar is drawn.
 
 Inputs: LEOPARD curves from leopard/mode_id_curves.py and the per-run analysis outputs
-(04_spectra, 07_structures).
+(04_spectra).
 
 Usage: python fig_mode_identification.py RUNS_DIR LEOPARD_NPZ OUTDIR
 """
@@ -37,13 +36,6 @@ RUNS = (  # tag, label, colour, run folder
      "psc_mirror_bikappa3_moderate_11618877/mirror_bikappa3_moderate"),
 )
 K1 = 2 * np.pi / 20.0                      # box fundamental, d_i^-1
-NOISE_SETTLING_TRANSITS = 2.0              # as psc_units.noise_settling_time
-
-
-def settle_time(k_di, beta_par, a_i):
-    """Quiet-start noise build-up time of a mode (psc_units.noise_settling_time), per run."""
-    vth = np.sqrt(beta_par * max(1.0, a_i) / 2.0)
-    return NOISE_SETTLING_TRANSITS / (k_di * vth)
 
 
 def rows(path):
@@ -64,23 +56,11 @@ def pic_mode11_gamma(run_dir):
     return np.nan
 
 
-def mode11_amplitude(run_dir):
-    d = rows(os.path.join(run_dir, "07_structures", "attribution_modes.csv"))
-    acc = {}
-    for r in d:
-        if int(r["n_parallel"]) == 1 and abs(int(r["n_perp_signed"])) == 1:
-            t = float(r["omega_ci_t"])
-            a2 = float(r["B_over_B0_re"]) ** 2 + float(r["B_over_B0_im"]) ** 2
-            acc[t] = acc.get(t, 0.0) + a2
-    t = np.array(sorted(acc))
-    return t, np.sqrt([acc[x] for x in t])
-
-
 def main(runs_dir, npz, outdir):
     ps.apply()
     lp = np.load(npz)
-    fig, axs = plt.subplots(1, 3, figsize=(11.0, 3.9))
-    ax_w, ax_g, ax_m = axs
+    fig, axs = plt.subplots(1, 2, figsize=(9.0, 3.9))
+    ax_w, ax_g = axs
 
     for tag, label, col, run in RUNS:
         rd = os.path.join(runs_dir, run)
@@ -104,11 +84,6 @@ def main(runs_dir, npz, outdir):
         if np.isfinite(g11):
             ax_g.plot(np.sqrt(2) * K1 + dx, g11, "s", color=col, ms=6, mec="k", mew=0.6)
 
-        # (c) compressive mode (1,1)
-        tm, am = mode11_amplitude(rd)
-        sm = ps.measured_fluctuation(tm, settle_time(np.sqrt(2) * K1, 5.0, 2.0))
-        ax_m.semilogy(tm[sm], am[sm], color=col, lw=1.4)
-
     for x in (K1, 2 * K1):
         ax_w.axvline(x, color=ps.GRID_CLR, lw=0.9, ls=":")
         ax_g.axvline(x, color=ps.GRID_CLR, lw=0.9, ls=":")
@@ -124,12 +99,8 @@ def main(runs_dir, npz, outdir):
     ax_g.set_xlabel(r"$k\,d_i$")
     ax_g.set_ylabel(r"$\gamma/\Omega_{ci}$")
     ax_g.set_title("(b)", loc="left")
-    ax_m.set_xlabel(r"$t\,\Omega_{ci}$")
-    ax_m.set_ylabel(r"$|\delta|B||_{(1,\pm1)}/B_0$")
-    ax_m.set_title("(c)", loc="left")
     for ax in axs.flat:
         ps.style_axes(ax)
-    ps.plain_log_axis(ax_m, "y")
 
     from matplotlib.lines import Line2D
     style = [
@@ -140,10 +111,8 @@ def main(runs_dir, npz, outdir):
         Line2D([], [], color=ps.TEXT_CLR, marker="o", ls="", label="PIC, mode (1,0)"),
         Line2D([], [], color=ps.TEXT_CLR, marker="s", ls="", label="PIC, mode (1,1)"),
     ]
-    fig.legend(handles=style, loc="lower center", ncol=4, frameon=False,
-               bbox_to_anchor=(0.5, -0.10), fontsize=10)
-    ax_m.text(0.98, 0.03, r"quiet-start noise build-up ($t\,\Omega_{ci} \lesssim 3$) not shown",
-              transform=ax_m.transAxes, ha="right", va="bottom", fontsize=7, color=ps.MUTED_CLR)
+    fig.legend(handles=style, loc="lower center", ncol=3, frameon=False,
+               bbox_to_anchor=(0.5, -0.12), fontsize=10)
     fig.tight_layout(rect=(0, 0.08, 1, 1))
     os.makedirs(outdir, exist_ok=True)
     ps.save(fig, os.path.join(outdir, "fig_mode_identification.png"))
