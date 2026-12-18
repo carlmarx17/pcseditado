@@ -194,7 +194,14 @@ double envDouble(const char* name, double fallback)
 {
 #if PSC_ALLOW_ENV_OVERRIDES
   if (const char* value = std::getenv(name)) {
-    return std::stod(value);
+    char* end = nullptr;
+    double parsed = std::strtod(value, &end);
+    if (end == value || *end != '\0') {
+      fprintf(stderr, "ERROR: %s = '%s' is not a number\n", name, value);
+      fflush(stderr);
+      MPI_Abort(MPI_COMM_WORLD, 1);
+    }
+    return parsed;
   }
 #endif
   return fallback;
@@ -208,7 +215,17 @@ void setupParameters()
   psc_params.nmax = envInt("PSC_NMAX", PSC_NMAX_DEFAULT);
   // Courant number. PSC_CFL lowers it for time-step convergence tests
   // (e.g. 0.475 halves dt at fixed dx); production runs keep the default.
+  // The explicit Yee/Boris scheme is unstable for cfl > 1, so the value is
+  // checked here and in setupGrid (where dt is known) instead of trusted.
   psc_params.cfl = envDouble("PSC_CFL", PSC_CFL_DEFAULT);
+  if (!(psc_params.cfl > 0. && psc_params.cfl <= 1.)) {
+    fprintf(stderr,
+            "ERROR: PSC_CFL = %g outside (0, 1]: light-wave Courant "
+            "condition of the Yee solver\n",
+            psc_params.cfl);
+    fflush(stderr);
+    MPI_Abort(MPI_COMM_WORLD, 1);
+  }
   psc_params.write_checkpoint_every_step =
     envInt("PSC_CHECKPOINT_EVERY", PSC_CHECKPOINT_EVERY_DEFAULT);
   psc_params.stats_every = PSC_STATS_EVERY;
@@ -290,6 +307,16 @@ Grid_t* setupGrid()
   double dt = psc_params.cfl * courant_length(domain);
   mpi_printf(MPI_COMM_WORLD, "cfl = %g, dt = %g wpe^-1\n", psc_params.cfl,
              dt);
+  // Leapfrog limit of plasma oscillations: wpe dt < 2 (n = 1, so wpe = 1 in
+  // code units). Only a very coarse grid can reach it at cfl <= 1.
+  if (!(dt < 2.)) {
+    fprintf(stderr,
+            "ERROR: wpe dt = %g >= 2, plasma oscillations are unstable; "
+            "lower PSC_CFL or refine the grid\n",
+            dt);
+    fflush(stderr);
+    MPI_Abort(MPI_COMM_WORLD, 1);
+  }
   Grid_t::Normalization norm{norm_params};
 
   Int3 ibn = {2, 2, 2};
