@@ -70,6 +70,10 @@
 #define PSC_NP_Z_DEFAULT 32
 #endif
 
+#ifndef PSC_CFL_DEFAULT
+#define PSC_CFL_DEFAULT 0.95
+#endif
+
 #ifndef PSC_NICELL_DEFAULT
 #define PSC_NICELL_DEFAULT 1000
 #endif
@@ -186,13 +190,25 @@ int envInt(const char* name, int fallback)
   return fallback;
 }
 
+double envDouble(const char* name, double fallback)
+{
+#if PSC_ALLOW_ENV_OVERRIDES
+  if (const char* value = std::getenv(name)) {
+    return std::stod(value);
+  }
+#endif
+  return fallback;
+}
+
 // ======================================================================
 // setupParameters
 
 void setupParameters()
 {
   psc_params.nmax = envInt("PSC_NMAX", PSC_NMAX_DEFAULT);
-  psc_params.cfl = 0.95;
+  // Courant number. PSC_CFL lowers it for time-step convergence tests
+  // (e.g. 0.475 halves dt at fixed dx); production runs keep the default.
+  psc_params.cfl = envDouble("PSC_CFL", PSC_CFL_DEFAULT);
   psc_params.write_checkpoint_every_step =
     envInt("PSC_CHECKPOINT_EVERY", PSC_CHECKPOINT_EVERY_DEFAULT);
   psc_params.stats_every = PSC_STATS_EVERY;
@@ -272,6 +288,8 @@ Grid_t* setupGrid()
   norm_params.nicell = nicell;
 
   double dt = psc_params.cfl * courant_length(domain);
+  mpi_printf(MPI_COMM_WORLD, "cfl = %g, dt = %g wpe^-1\n", psc_params.cfl,
+             dt);
   Grid_t::Normalization norm{norm_params};
 
   Int3 ibn = {2, 2, 2};
