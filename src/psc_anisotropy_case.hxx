@@ -441,7 +441,18 @@ void run()
   double marder_diffusion = 0.9;
   int marder_loop = 3;
   bool marder_dump = false;
-  psc_params.marder_interval = 100;
+  // Marder divergence cleaning, every PSC_MARDER_INTERVAL steps (default
+  // 100). A run at half dt should use 200 so the cleaning keeps the same
+  // cadence in physical time and the test isolates dt.
+  psc_params.marder_interval = envInt("PSC_MARDER_INTERVAL", 100);
+  if (psc_params.marder_interval <= 0) {
+    fprintf(stderr, "ERROR: PSC_MARDER_INTERVAL = %d must be positive\n",
+            psc_params.marder_interval);
+    fflush(stderr);
+    MPI_Abort(MPI_COMM_WORLD, 1);
+  }
+  mpi_printf(MPI_COMM_WORLD, "marder interval = %d steps\n",
+             psc_params.marder_interval);
   Marder marder(grid, marder_diffusion, marder_loop, marder_dump);
 
   OutputFieldsItemParams outf_item_params{};
