@@ -101,3 +101,26 @@ If `mpirun` refuses to bind ("binding more processes than cpus"), resubmit with
 - The ion and electron VDFs at t = 3.96 and 7.92 (κ from the particles).
 
 A test counts as an improvement if it halves the heating of R at t = 7.92.
+
+## Measuring kappa
+
+`measure_kappa.py` reads every particle of the `prt_*` snapshots and prints,
+for ions and electrons, 1/κ (total and along B0), its change since t = 0, the
+temperature and the anisotropy; it also writes `kappa_tests.csv`. Loaded value:
+1/κ = 0.2; 0 is a Maxwellian. It needs numpy, scipy and h5py, about 4 GB of
+memory for B, and only reads the runs. Once:
+
+```bash
+python3 -m venv $HOME/sw/venv-psc && $HOME/sw/venv-psc/bin/pip install numpy scipy h5py
+```
+
+Then, on a compute node:
+
+```bash
+cd $HOME/pcseditado/graz_jobs/heating_tests
+sbatch -p hpc -n 1 --mem=8G -t 01:00:00 -J kappa -o kappa_%j.out --wrap "$HOME/sw/venv-psc/bin/python measure_kappa.py"
+```
+
+The quoted errors are statistical; on synthetic samples the true scatter is
+at most 7 % larger. For one test they are about 0.0005 (total) and 0.001
+(parallel) with 3.3×10⁶ particles per species.
